@@ -1,5 +1,7 @@
 # Retro Mac
 
+[![CI](https://github.com/gershee/retro-mac/actions/workflows/ci.yml/badge.svg)](https://github.com/gershee/retro-mac/actions/workflows/ci.yml)
+
 **A 1-bit vintage-Mac face for your AI agents.** One animated pixel face per agent. The faces talk with local voices and lip-sync, and the screen shows what your crew is working on. Tap Space to talk to them.
 
 ![Retro Mac demo: crew activity, push-to-talk, a face speaking with lip-sync](docs/media/demo.gif)
