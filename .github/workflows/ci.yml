@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests/run_all.py (py3.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"   # CONTRIBUTING: plain Python 3.11
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"       # test_time.js / test_lips.js
+      - run: pip install -r requirements.txt
+      # Core suite. The headless-Chrome tests (test_burn.py, test_clock.py) are skipped
+      # by the runner because requirements-dev.txt (websockets) is not installed here.
+      - name: Run the project's test runner (silent, spare port)
+        run: python tests/run_all.py
