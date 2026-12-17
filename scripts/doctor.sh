@@ -197,7 +197,7 @@ for l in lines:
     if inp:
         if re.match(r'^\S',l): break
         if re.match(r'^  enabled:',l): inen=True; continue
-        if re.match(r'^  \S',l): inen=False
+        if re.match(r'^  [^\s-]',l): inen=False   # indent-2 '- item' lines are list entries, not new keys
         if inen and re.match(r'^\s*-\s*retro_mac_face\s*$',l): sys.exit(0)
 sys.exit(1)
 PY

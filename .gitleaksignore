@@ -1,0 +1,3 @@
+# Reviewed false positive: the RFC 6455 sample WebSocket key ("the sample nonce") in a test request.
+9576581a23f0f780203e96e040044cfcbfe31f82:tests/test_security.py:generic-api-key:34
+tests/test_security.py:generic-api-key:34

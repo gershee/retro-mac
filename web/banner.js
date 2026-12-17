@@ -161,17 +161,18 @@
   function full(ctx, st, t, f, now, age, face) {
     const tr = V.turn;
     let big = '', small = '', right = '';
-    if (st === 'heard') { big = 'HEARD YOU'; small = V.ptt ? 'TAP SPACE WHEN DONE' : 'GO AHEAD, I\'M LISTENING'; }
+    const ESC = '  \u00b7  ESC = CANCEL';   // Esc / a tap on the banner throws the recording away (POST /ptt/cancel)
+    if (st === 'heard') { big = 'HEARD YOU'; small = V.ptt ? 'TAP SPACE WHEN DONE' + ESC : 'GO AHEAD, I\'M LISTENING' + ESC; }
     else if (st === 'listening') {
       big = 'LISTENING';
       const fresh = performance.now() - L.at < 1500;
       if (!(fresh && L.sp)) {
         const left = V.window ? Math.max(0, Math.ceil(V.window - age)) : 0;
-        small = V.followup ? `SAY MORE, OR STAY QUIET${left ? '  ' + left + 's' : ''}` : V.ptt ? `TAP SPACE WHEN DONE${left ? '  \u00b7  CLOSES IN ' + left + 's' : ''}` : `SPEAK NOW${left ? '  \u00b7  CLOSES IN ' + left + 's' : ''}`;
-      } else small = L.s > 0.35 ? (V.ptt ? 'PAUSE OR TAP SPACE = SEND' : 'PAUSE = SEND') : (V.ptt ? 'TAP SPACE WHEN DONE' : 'I\'M LISTENING... PAUSE WHEN DONE');
+        small = V.followup ? `SAY MORE, OR STAY QUIET${left ? '  ' + left + 's' : ''}` : V.ptt ? `TAP SPACE WHEN DONE${ESC}${left ? '  \u00b7  CLOSES IN ' + left + 's' : ''}` : `SPEAK NOW${ESC}${left ? '  \u00b7  CLOSES IN ' + left + 's' : ''}`;
+      } else small = L.s > 0.35 ? (V.ptt ? 'PAUSE OR TAP SPACE = SEND' + ESC : 'PAUSE = SEND' + ESC) : (V.ptt ? 'TAP SPACE WHEN DONE' + ESC : 'I\'M LISTENING... PAUSE WHEN DONE');
       if (tr) small = fit2(small + '  \u00b7  STILL ON: ' + tr.text, 60);
     }
-    else if (st === 'transcribing') { big = 'GOT IT...'; small = 'TURNING YOUR WORDS INTO TEXT'; right = mmss(age); }
+    else if (st === 'transcribing') { big = 'GOT IT...'; small = 'TURNING YOUR WORDS INTO TEXT' + ESC; right = mmss(age); }
     else if (st === 'working') {
       big = 'WORKING'; right = tr ? mmss(now - tr.started) : '';
       small = [tr && tr.label ? tr.label : 'THINKING', crewLine(face.crew)].filter(Boolean).join('  \u00b7  ');
@@ -183,7 +184,7 @@
     }
     else if (st === 'error') { big = 'DIDN\'T CATCH THAT'; small = V.note || (V.ptt ? 'TAP SPACE AND TRY AGAIN' : 'SAY "ALFRED" AND TRY AGAIN'); }
     else if (st === 'done') { big = 'DONE'; small = V.note || ''; }
-    else if (st === 'stopped') { big = 'STOPPED'; small = V.note || ''; }
+    else if (st === 'stopped') { big = /NOTHING WAS SENT/.test(V.note || '') ? 'CANCELED' : 'STOPPED'; small = V.note || ''; }
     if (V.note && (st === 'working') && age < 6) small = V.note;
     if (st === 'working' && tr && tr.stuck) small = 'STILL TRYING... TAP TO CANCEL';   // watchdog: 3 min, no activity   // e.g. NEW ASK. THE LAST ONE WAS STOPPED
 

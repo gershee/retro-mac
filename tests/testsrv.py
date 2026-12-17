@@ -44,7 +44,7 @@ async def _fake_pane(history=400):
         return ""
 s.pane_text = _fake_pane
 # Fake hermes-voice TUI: Ctrl-B toggles "recording" (what the real TUI does), keys are logged to s.fake_keys and
-# served at GET /_keys; a tiny loop mirrors voice_watch_loop's REC edges (listening -> transcribing). A real tmux
+# served at GET /_keys (POST /_rec flips REC by hand); a tiny loop feeds REC edges to the server's own rec_edge(). A real tmux
 # session is never touched. Opt in with FAKE_TUI=1; FAKE_VOICE_OFF=1 to simulate the TUI's voice mode being off.
 s.fake_keys = []
 async def _fake_tmux_keys(*keys, literal=False):
@@ -58,17 +58,7 @@ async def _fake_watch():
     s.tui.update(seen=True, ready=True, voice_on=False if os.environ.get("FAKE_VOICE_OFF") else True)
     while True:
         await asyncio.sleep(0.2)
-        now = s.tui["rec"]
-        if now and not rec:
-            s.voice["rec_start"] = __import__("time").time()
-            await s.set_crew("alfred", "listening", "LISTENING")
-            if s.voice["state"] != "listening":
-                await s.set_voice("listening", followup=False, window=s.voice["window"] if s.voice["state"] == "heard" else 0.0)
-        elif rec and not now:
-            s.voice["rec_end"] = __import__("time").time()
-            if s.voice["state"] in ("listening", "heard"):
-                await s.set_voice("transcribing")
-        rec = now
+        rec = await s.rec_edge(s.tui["rec"], rec)   # the server's own REC-edge logic (listening/transcribing/Esc-cancel)
 if os.environ.get("FAKE_TUI"):          # opt-in: other tests keep the idle watcher (tui state unknown)
     s.voice_watch_loop = _fake_watch
 from aiohttp import web as _w  # noqa: E402
@@ -78,6 +68,10 @@ def _app():
     async def keys(request):
         return _w.json_response({"keys": s.fake_keys, "rec": s.tui["rec"]})
     app.router.add_get("/_keys", keys)
+    async def set_rec(request):                     # simulate REC appearing without /ptt (wake daemon / hand key)
+        s.tui["rec"] = bool((await request.json()).get("rec"))
+        return _w.json_response({"rec": s.tui["rec"]})
+    app.router.add_post("/_rec", set_rec)
     return app
 s.make_app = _app
 s.save_settings = lambda: None

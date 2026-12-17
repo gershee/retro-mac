@@ -97,7 +97,12 @@
   // light <-> dark slider (auto-hides; [ and ] nudge it from the keyboard)
   const sliderBox = document.getElementById('tonebox'), slider = document.getElementById('tone');
   let sliderTimer = 0, tonePost = 0;
-  function showSlider() { sliderBox.style.opacity = '1'; clearTimeout(sliderTimer); sliderTimer = setTimeout(() => { sliderBox.style.opacity = '0'; }, 3000); }
+  // Hidden slider must not eat clicks on the legend under it; skins (e.g. aol) ignore tone, so keep it off there.
+  function hideSlider() { sliderBox.style.opacity = '0'; sliderBox.style.pointerEvents = 'none'; }
+  function showSlider() {
+    if (T.skin) { hideSlider(); return; }
+    sliderBox.style.opacity = '1'; sliderBox.style.pointerEvents = ''; clearTimeout(sliderTimer); sliderTimer = setTimeout(hideSlider, 3000);
+  }
   function commitTone(v) {
     setTone(v / 100);
     clearTimeout(tonePost);
@@ -110,7 +115,7 @@
     if (e.key === '[') commitTone(clamp(Math.round(tone * 100) - 10, 0, 100));
     if (e.key === ']') commitTone(clamp(Math.round(tone * 100) + 10, 0, 100));
   });
-  sliderBox.style.opacity = '0';
+  hideSlider();
   let cursorTimer = 0;
   addEventListener('mousemove', () => { document.body.style.cursor = ''; clearTimeout(cursorTimer); cursorTimer = setTimeout(() => { document.body.style.cursor = 'none'; }, 2000); });
   const HOME = params.get('home') === 'face' ? 'face' : 'dash';
@@ -752,6 +757,22 @@
     pttDiag.sent++;
     fetch('/ptt', { method: 'POST' }).then(r => r.json().catch(() => ({}))).then(j => { pttDiag.last = j; }).catch(() => { pttDiag.last = { error: 'fetch' }; });
   }
+  // Esc (or a click on the banner) while the mic is open / the clip is being transcribed = CANCEL: POST /ptt/cancel stops the
+  // recording, the server vetoes the transcript turn (no model call, nothing spoken) and shows CANCELED. Works in PTT and wake mode.
+  const CANCEL_STATES = new Set(['heard', 'listening', 'transcribing']);
+  let lastCancel = 0;
+  function recordingNow() {
+    const bs = window.RetroBanner ? RetroBanner.state() : null;
+    return !!bs && CANCEL_STATES.has(bs.state) && !speechActive();
+  }
+  function pttCancel(why) {
+    const now = performance.now();
+    if (now - lastCancel < 400) return true;
+    lastCancel = now; lastSpace = now;                              // a Space right after Esc must not start a new turn by accident
+    pttDiag.cancel = (pttDiag.cancel || 0) + 1;
+    fetch('/ptt/cancel', { method: 'POST' }).then(r => r.json().catch(() => ({}))).then(j => { pttDiag.last = j; }).catch(() => { pttDiag.last = { error: 'fetch' }; });
+    return true;
+  }
   // Ask for keyboard focus whenever we can (load, becoming visible, any pointer movement): a kiosk window that is not
   // the key window never receives keydown. window.focus() is best effort; Chrome ignores it for unfocused app windows.
   function grabFocus() { try { window.focus(); if (document.body) { if (document.body.tabIndex < 0) document.body.tabIndex = -1; document.body.focus({ preventScroll: true }); } } catch (x) {} }
@@ -764,6 +785,7 @@
     if (e.key === '?' && RW && HOME === 'dash' && !typingTarget(e.target) && !speechActive() && S.mix >= 0.99) {
       const now = performance.now(); RW.toggle('about', null, now); busyUntil = now + 400; lastDraw = 0; e.preventDefault(); return;
     }
+    if (e.key === 'Escape' && !e.repeat && !typingTarget(e.target) && recordingNow()) { pttCancel('esc'); e.preventDefault(); return; }   // mic open: discard, send nothing
     if (e.key === 'Escape' && RW && RW.isOpen() && !speechActive()) { winClose('esc'); e.preventDefault(); return; }   // speech: Esc still stops it
     if (e.key === 'Escape' && window.RetroCards && RetroCards.zoom.isOpen()) { zoomClose(); e.preventDefault(); return; }
     if (e.key === ' ' && pttOn && PTT_OK && !typingTarget(e.target)) { pttSpace(e); e.preventDefault(); return; }
@@ -811,6 +833,7 @@
   }
   addEventListener('click', (e) => { if (T.skin && window.RetroAOL && skinClick(e)) return;   // the AOL skin routes its own windows/buttons
     if (bannerClick(e)) {
+      if (recordingNow()) { pttCancel('click'); return; }   // LISTENING / GOT IT banner: a tap cancels (nothing is sent)
       stopSpeech(false);
       const bs = window.RetroBanner && RetroBanner.state();   // 'STILL TRYING... TAP TO CANCEL': the tap cancels the stuck turn
       if (bs && bs.state === 'working' && bs.turn && bs.turn.stuck) fetch('/stop', { method: 'POST' }).catch(() => {});

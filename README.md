@@ -32,7 +32,7 @@ The [full prompt](docs/AGENT-INSTALL.md) walks the agent through the demo, your 
 
 - **A pixel face for each agent.** Each agent has its own eyes, brows and mouth. The face blinks, glances around, yawns and dozes, and its mood follows the time of day: fresh in the morning, drowsy at night, asleep after 11 pm with floating z's. It reacts to activity with thinking, working, listening, surprised, happy and concerned expressions.
 - **Local TTS with lip-sync.** Each agent has its own [Piper](https://github.com/rhasspy/piper) voice. Speech is streamed sentence by sentence, and a Web Audio analyser drives the mouth. Agents can add tone tags such as `[happy]` or `[concerned]` that bend the expression mid-sentence. If no voices are installed, the faces "beep-speak" and the lip-sync still works.
-- **Push-to-talk.** Tap Space to talk and tap it again to send. Tapping Space while a face is speaking interrupts it. A status banner shows LISTENING → GOT IT → WORKING → SPEAKING, with a live checklist of the agent's tool steps narrated in plain English. An optional wake-word daemon ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) keyword spotting) is also included.
+- **Push-to-talk.** Tap Space to talk and tap it again to send. Changed your mind? Press Esc (or tap the banner) while it is listening or transcribing and the recording is thrown away: nothing reaches the model and nothing is spoken. Tapping Space while a face is speaking interrupts it. A status banner shows LISTENING → GOT IT → WORKING → SPEAKING, with a live checklist of the agent's tool steps narrated in plain English. An optional wake-word daemon ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) keyword spotting) is also included.
 - **Crew activity panel.** It shows who is thinking, working or idle, and on what. It is fed live by Hermes plugin hooks. Only short verbs and file names are sent, never command text or file contents.
 - **Dashboard.** Weather from [Open-Meteo](https://open-meteo.com) (free, no key) with "umbrella / light jacket" advice, today's agenda from any calendar command you plug in, Hermes cron reminders, and an attention list.
 - **Classic-Mac click-in windows.** Press keys 1-7 or click a panel to zoom open TODAY, CREW, WEATHER, HOUSE (local service health), ALERTS, LIMITS (optional Claude plan usage) and LOG (the crew log). They use the 1984 zoom-rect animation. Press `?` for an About box with the day's tallies, and `M` for an optional classic menu bar.
@@ -139,7 +139,7 @@ Use a different port: `RETRO_MAC_PORT=8797 ./start.sh --demo`. Stop the server w
 | Key | Action |
 |---|---|
 | Space | push-to-talk (tap = talk, tap = send); while a face speaks: stop it |
-| Esc | stop speech / close window |
+| Esc | while listening / transcribing: cancel the recording (nothing is sent); otherwise stop speech / close window |
 | 1-7 | open TODAY, CREW, WEATHER, HOUSE, ALERTS, LIMITS, LOG (press again to close) |
 | ← → | cycle windows |
 | T | cycle theme (the last one is the AOL / Windows 98 skin) |
