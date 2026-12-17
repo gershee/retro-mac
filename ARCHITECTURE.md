@@ -18,7 +18,7 @@ Hermes gateway / TUI ──(plugin hooks, HTTP)──▶ display server ──(W
 - `POST /speak {agent, text, voice?}`. Text is cleaned for speech (code, URLs and markdown are dropped, long replies are capped) and split into sentences. Each sentence is synthesized with the agent's Piper voice, or a beep-speak fallback, and sent as soon as it is ready, so the first sentence plays while the rest are still rendering.
 - `POST /activity {agent, status, label}` updates the crew panel. Stale statuses decay back to idle.
 - `POST /event` handles settings and test events (theme, tone, ptt, `force: true` test speech). `POST /attention` sets the alert list.
-- Voice endpoints: `/ptt`, `/arm`, `/disarm`, `/voice_state`, `/voice_turn`, `/voice_pending`, `/voice_error`, `/voice_junk`, `/level`. The server follows the voice session's pane in tmux to know whether Hermes is recording, transcribing or working. It sends the record key itself, so the kiosk's Space bar works like a hardware talk button.
+- Voice endpoints: `/ptt`, `/ptt/cancel` (Esc: stop the recording and veto its transcript), `/arm`, `/disarm`, `/voice_state`, `/voice_turn`, `/voice_pending`, `/voice_error`, `/voice_junk`, `/level`. The server follows the voice session's pane in tmux to know whether Hermes is recording, transcribing or working. It sends the record key itself, so the kiosk's Space bar works like a hardware talk button.
 - `GET /log` serves the LOG window (key 7) from `server/crewlog.py`, a stdlib-only journal of the day (`data/logs/crew-log-*.jsonl`). `POST /event` also takes `{menubar, clock, wipe}`.
 - `GET /health` and `GET /house` serve the HOUSE window, which pings the services listed in `config.toml [house]`.
 
@@ -64,5 +64,5 @@ The `tests/` scripts start a silent copy of the server on a spare port (`tests/t
 venv/bin/python tests/test_text.py     # speech text cleanup
 venv/bin/python tests/test_junk.py     # junk filter, wake gate, plugin blocking
 venv/bin/python tests/test_fail.py     # stuck / failed voice turns
-FAKE_TUI=1 venv/bin/python tests/testsrv.py server/server.py 8792 &  venv/bin/python tests/test_ptt.py 8792
+FAKE_TUI=1 venv/bin/python tests/testsrv.py server/server.py 8792 &  venv/bin/python tests/test_ptt.py 8792 && venv/bin/python tests/test_cancel.py 8792
 ```

@@ -56,7 +56,9 @@ else:
 srv = subprocess.Popen([PY, "tests/testsrv.py", "server/server.py", PORT], cwd=ROOT,
                        env=dict(os.environ, FAKE_TUI="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
-    results.append(wait_up(PORT) and run([PY, "tests/test_ptt.py", PORT]))
+    up = wait_up(PORT)
+    results.append(up and run([PY, "tests/test_ptt.py", PORT]))
+    results.append(up and run([PY, "tests/test_cancel.py", PORT]))   # Esc-to-cancel, same fake-TUI server
 finally:
     srv.terminate()
     srv.wait(5)

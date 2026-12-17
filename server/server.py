@@ -84,6 +84,12 @@ PTT_WINDOW = 8.0          # push-to-talk: the mic closes by itself if nobody sta
 ptt_req = {"id": 0, "at": 0.0, "kind": "", "window": PTT_WINDOW}   # last Space request; the wake daemon (mic meter + no-speech timeout) follows it
 ptt_seen = {"n": 0, "at": 0.0, "info": {}}   # debug breadcrumb: Space keydown reached the kiosk page (face.js), whether or not the server acted
 ptt_dry = {"n": 0, "at": 0.0, "would": ""}   # /ptt?dry=1 records the decision without pressing tmux keys
+# POST /ptt/cancel (Esc / banner click while recording): the Hermes TUI has no "discard recording" key -- Ctrl-B always
+# transcribes and submits -- so the server stops the recording AND vetoes the turn that follows: /voice_turn answers
+# kind=junk while `until` is in the future, the hook then blocks it with [SILENT] (no model call, nothing spoken).
+# A new Space tap clears it. `swallowed` = when the vetoed turn arrived (junk_turn stays quiet right after it).
+PTT_CANCEL_TTL = 60.0     # a cancelled recording's transcript normally arrives within ~2-10 s (whisper ~0.7x clip)
+ptt_cancel = {"n": 0, "at": 0.0, "until": 0.0, "swallowed": 0.0, "last": "", "rec": False}
 wipe = {"until": 0.0, "total": 0.0}   # opt-in screen-clearing mode (anti burn-in): POST /event {"wipe": minutes}, 0 = stop
 dash = {"type": "dash", "weather": None, "agenda": [], "tz": config.TZ_NAME}   # tz: the kiosk draws clocks in it
 _raw = {"events": [], "reminders": [], "weather_at": 0.0, "cal_at": 0.0}
@@ -758,22 +764,38 @@ async def voice_watch_loop():
                 else:
                     asyncio.create_task(voice_on_again("no speech limit" if "no speech" in recent else "voice off"))
         tui["rec"] = now_rec
-        now = time.time()
-        if now_rec and not rec:
-            await set_crew("alfred", "listening", "LISTENING")
+        rec = await rec_edge(now_rec, rec)
+
+
+async def rec_edge(now_rec: bool, rec: bool) -> bool:
+    """React to the TUI's REC indicator changing (one poll of voice_watch_loop). Returns the new `rec` value.
+    Split out so the fake-TUI test server drives exactly the same edge logic (incl. Esc-cancel)."""
+    now = time.time()
+    if now_rec and not rec:
+        if cancel_pending(now) and now - ptt_cancel["at"] < 3.0 and not ptt_cancel["rec"]:
+            # Esc landed while the mic was still opening (HEARD): this REC is the cancelled one, turn it off again
             voice["rec_start"] = now
-            if voice["state"] != "listening":
-                await set_voice("listening", followup=voice["followup"] if voice["state"] == "heard" else False,
-                                window=voice["window"] if voice["state"] == "heard" else 0.0)
-        elif rec and not now_rec:
-            voice["rec_end"] = now
-            if crew["alfred"]["status"] == "listening":
-                await set_crew("alfred", "thinking", "HEARD YOU")   # hooks refine this once the turn starts
-            if voice["state"] in ("listening", "heard"):
-                await set_voice("transcribing")
-        elif now_rec:
-            crew["alfred"]["ts"] = now                         # keep the TTL alive while recording
-        rec = now_rec
+            await tmux_keys("C-b")
+            vlog.info("ptt: cancelled recording started late -> Ctrl-B again (discarded)")
+            return now_rec
+        if cancel_pending(now):                            # a brand-new recording (wake word, hand key): new ask
+            ptt_cancel["until"] = 0.0
+        await set_crew("alfred", "listening", "LISTENING")
+        voice["rec_start"] = now
+        if voice["state"] != "listening":
+            await set_voice("listening", followup=voice["followup"] if voice["state"] == "heard" else False,
+                            window=voice["window"] if voice["state"] == "heard" else 0.0)
+    elif rec and not now_rec:
+        voice["rec_end"] = now
+        if cancel_pending(now):                            # Esc: no HEARD YOU / GOT IT, the CANCELED banner stays
+            pass
+        elif crew["alfred"]["status"] == "listening":
+            await set_crew("alfred", "thinking", "HEARD YOU")   # hooks refine this once the turn starts
+        if voice["state"] in ("listening", "heard") and not cancel_pending(now):
+            await set_voice("transcribing")
+    elif now_rec:
+        crew["alfred"]["ts"] = now                         # keep the TTL alive while recording
+    return now_rec
 
 
 async def speak_progress(text: str):
@@ -927,6 +949,12 @@ async def junk_turn(text: str, sid: str = "") -> dict:
     nothing is spoken, no follow-up mic, the mic window is released, the banner shows DIDN'T CATCH THAT for ~3 s
     without sound. A real turn that is already running (barge-in noise) is left alone."""
     now, t = time.time(), turn["t"]
+    if cancel_pending(now) or now - ptt_cancel["swallowed"] < 15:
+        # the hook's own junk filter caught a cancelled clip (or this is the hook's /voice_junk after our veto): quiet
+        if cancel_pending(now):
+            ptt_cancel.update(until=0.0, swallowed=now)
+        vlog.info("cancelled recording dropped (not spoken, no banner change): %r", clean_text(text, 40))
+        return {"ok": True, "cancelled": True}
     junk_log.update(at=now, count=junk_log["count"] + 1, last=clean_text(text, 40))
     vlog.info("junk transcript dropped (not spoken): %r%s", snip(text), " [turn running: ignored]" if t else "")
     if t:
@@ -967,6 +995,13 @@ async def handle_voice_turn(request: web.Request):
         kind = "result"
     elif sid and sid == voice_session["id"] and raw.startswith(QUIET_PREFIXES):
         kind = "quiet"
+    elif (cancel_pending(now) and plat in VOICE_PLATFORMS and agent == "alfred" and not raw.startswith("[")
+          and (body.get("marker") or (sid and sid == voice_session["id"]) or recent_voice)):
+        # Esc / banner click cancelled this recording: the TUI still submits its transcript. Veto it as junk (the hook
+        # blocks it with [SILENT]: no model call, nothing spoken); junk_turn stays quiet so the CANCELED banner holds.
+        ptt_cancel.update(until=0.0, swallowed=now)
+        vlog.info("cancelled recording's transcript vetoed (no model call): %r", clean_text(raw, 40))
+        return web.json_response({"ok": True, "kind": "junk", "cancelled": True})
     elif plat in VOICE_PLATFORMS and agent == "alfred" and (body.get("marker") or recent_voice):
         if is_junk(raw):
             await junk_turn(raw, sid)
@@ -1036,6 +1071,8 @@ async def handle_activity(request: web.Request):
         return web.json_response({"ok": False, "error": "bad status"}, status=400)
     label = re.sub(r"[^\w .:/+\-]", "", str(body.get("label") or ""))[:28].upper() if status != "idle" else ""
     agent = norm_agent(body.get("agent"))
+    if cancel_pending() and agent == "alfred" and status == "thinking" and label == "HEARD YOU" and not turn["t"]:
+        return web.json_response({"ok": True, "ignored": "cancelled recording"})   # pre_transcription of an Esc'd clip
     await set_crew(agent, status, label)
     t, sid = turn["t"], str(body.get("session_id") or "")
     if "session_id" in body:
@@ -1248,6 +1285,7 @@ async def handle_ptt(request: web.Request):
             await set_voice("error", "VOICE WAS OFF. TAP SPACE AGAIN")
             return web.json_response({"ok": False, "action": "voice_off"}, status=409)
         armed["until"] = now + 600.0                      # spoken replies allowed: he just asked
+        ptt_cancel.update(until=0.0, swallowed=0.0)       # a fresh ask is never vetoed by an earlier Esc
         ptt_req.update(id=ptt_req["id"] + 1, at=now, kind="start", window=PTT_WINDOW)
         await set_voice("heard", followup=False, window=PTT_WINDOW)
         await set_crew("alfred", "listening", "LISTENING")
@@ -1256,6 +1294,41 @@ async def handle_ptt(request: web.Request):
         return web.json_response({"ok": True, "action": "start", "window": PTT_WINDOW})
     except Exception as e:
         log.exception("ptt")
+        await set_voice("idle")
+        return web.json_response({"ok": False, "error": repr(e)[:80]}, status=500)
+
+
+def cancel_pending(now: float = 0.0) -> bool:
+    return (now or time.time()) < ptt_cancel["until"]
+
+
+async def handle_ptt_cancel(request: web.Request):
+    """Esc / banner click while the mic is open (HEARD / LISTENING) or the clip is being transcribed: throw it away.
+    Stops the recording (Ctrl-B when REC is on), disarms, CANCELED banner, and vetoes the transcript turn that the
+    TUI will still submit (see ptt_cancel). Works in push-to-talk and wake-word mode. ?dry=1 reports, touches nothing."""
+    now, vs = time.time(), voice["state"]
+    rec = bool(tui["rec"])
+    if request.query.get("dry"):
+        would = "cancel" if (rec or vs in ("heard", "listening", "transcribing")) else "nothing"
+        return web.json_response({"ok": True, "dry": True, "would": would, "rec": rec, "state": vs})
+    if not (rec or vs in ("heard", "listening", "transcribing")):
+        return web.json_response({"ok": False, "action": "nothing", "state": vs}, status=409)
+    try:
+        ptt_cancel.update(n=ptt_cancel["n"] + 1, at=now, until=now + PTT_CANCEL_TTL, last=vs, rec=rec)
+        armed["until"] = 0.0                              # nothing may be spoken for this
+        voice.update(followup=False, window=0.0, say=None)
+        last_reply.update(kind="", at=0.0)
+        ptt_req.update(id=ptt_req["id"] + 1, at=now, kind="stop")   # wake daemon: stop its no-speech timer, no NO SPEECH HEARD
+        if rec:
+            await tmux_keys("C-b")                        # recording off; Hermes transcribes, the veto drops the result
+        vlog.info("ptt: CANCEL (%s, rec=%s): recording discarded, next voice turn vetoed for %.0fs", vs, rec, PTT_CANCEL_TTL)
+        for a in crew:
+            if crew[a]["status"] == "listening" or (a == "alfred" and crew[a]["label"] == "HEARD YOU"):
+                await set_crew(a, "idle", "")
+        await set_voice("stopped", "CANCELED. NOTHING WAS SENT", hold=2.5)
+        return web.json_response({"ok": True, "action": "cancel", "rec": rec, "state": vs})
+    except Exception as e:
+        log.exception("ptt cancel")
         await set_voice("idle")
         return web.json_response({"ok": False, "error": repr(e)[:80]}, status=500)
 
@@ -1599,6 +1672,7 @@ async def handle_health(request: web.Request):
                               "dash_age": round(now - dash_state["at"], 1) if dash_state["at"] else None,
                               "fail": fail_log, "junk": junk_log,
                               "ptt": bool(settings.get("ptt")), "ptt_req": ptt_req, "ptt_seen": ptt_seen, "ptt_dry": ptt_dry,
+                              "ptt_cancel": {**ptt_cancel, "pending": cancel_pending(now)},
                               "speech": {"busy": speech["busy"], "queued": speech_q.qsize(),
                                          "stream_clients": client_kinds()[0], "legacy_clients": client_kinds()[1],
                                          "last": speech["last"]}})
@@ -1917,6 +1991,7 @@ def make_app() -> web.Application:
     app.router.add_post("/arm", handle_arm)
     app.router.add_post("/disarm", handle_disarm)
     app.router.add_post("/ptt", handle_ptt)
+    app.router.add_post("/ptt/cancel", handle_ptt_cancel)
     app.router.add_post("/ptt_seen", handle_ptt_seen)
     app.router.add_post("/refresh", handle_refresh)
     app.router.add_route("*", "/voice_state", handle_voice_state)

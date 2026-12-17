@@ -762,14 +762,13 @@
   }
 
   // Key legend in the 18 px strip under the panels (y 327): "1 TODAY  2 CREW  3 WEATHER  4 HOUSE  5 ALERTS  6 LIMITS", clickable.
-  // Carries the HOUSE N! marker (replaces the old plate) and the alert count. Abbreviates to fit left of the PTT tag.
+  // Carries the HOUSE N! marker (replaces the old plate) and the alert count. Abbreviates to fit left of the PTT tag (see STEPS).
   let LEG = [];
   function legend(ctx, o) {
     LEG = [];
     const down = houseDown(), na = alertItems(o.D || {}).length, nl = unread(), y = H - 15, x0 = 16, lim = W - 60;
     const cur = o.key || null;
     ctx.font = font(10, true); ctx.textBaseline = 'middle';
-    const num = (i) => `${i + 1}${ORDER[i] === 'house' && down ? '!' : ''}`;
     const label = (i, short) => {               // short: 0 full, 1 abbreviated (WX/ALERT), 2 tiny (DAY/WX/ALRT/LIM) -- Fable: 7 tabs need the tiny step
       const k = ORDER[i], base = short === 2 ? (TINY[k] || TAB[k]) : short ? (SHORT[k] || TAB[k]) : TAB[k];
       let s = `${i + 1} ${base}`;
@@ -778,36 +777,50 @@
       if (k === 'log' && nl) s += ` ${nl}`;
       return s;
     };
-    const spaceW = ctx.measureText('SPACE=TALK').width + 8;
-    const total = (its, gap) => its.reduce((a, s) => a + ctx.measureText(s).width + 8, 0) + gap * (its.length - 1);
-    let mode = 0, items = [];
-    for (; mode < 3; mode++) {
-      items = ORDER.map((k, i) => (mode === 3 ? num(i) : label(i, mode)));
-      if (x0 + total(items, 10) + (o.ptt && !o.dim ? spaceW + 12 : 0) <= lim) break;
+    // Squeeze order ("1-7 no longer have a label" was the bug: an alert count or LOG unread used to overflow the tiny step and
+    // fall through to bare digits). Every number keeps a word: the SPACE=TALK plate shrinks, then goes, BEFORE any label does.
+    //   full/short/tiny words + SPACE=TALK, tiny + SPC=TALK, then no plate: full, short, tiny, tiny tight, tiny 9 px tight.
+    // Sleep (dim): no plate, same word steps. Never bare numbers.
+    const STEPS = [];
+    if (o.ptt && !o.dim) {
+      [0, 1, 2].forEach(m => STEPS.push({ m, plate: 'SPACE=TALK', pad: 8, gap: 10, px: 10 }));
+      STEPS.push({ m: 2, plate: 'SPC=TALK', pad: 8, gap: 10, px: 10 });
     }
-    if (mode === 3 || o.dim) { mode = 3; items = ORDER.map((k, i) => num(i)); }
-    const gap = mode === 3 ? 8 : 10;
+    [0, 1, 2].forEach(m => STEPS.push({ m, plate: '', pad: 8, gap: 10, px: 10 }));
+    STEPS.push({ m: 2, plate: '', pad: 6, gap: 6, px: 10 }, { m: 2, plate: '', pad: 4, gap: 4, px: 9 });
+    const total = (its, st) => its.reduce((a, s) => a + ctx.measureText(s).width + st.pad, 0) + st.gap * (its.length - 1);
+    let st = STEPS[STEPS.length - 1], items = [], plateW = 0;
+    for (const cand of STEPS) {
+      ctx.font = font(cand.px, true);
+      const its = ORDER.map((k, i) => label(i, cand.m));
+      const pw = cand.plate ? ctx.measureText(cand.plate).width + 8 : 0;
+      st = cand; items = its; plateW = pw;
+      if (x0 + total(its, cand) + (pw ? pw + 12 : 0) <= lim) break;
+    }
+    ctx.font = font(st.px, true);
     let x = x0;
     items.forEach((s, i) => {
-      const w = ctx.measureText(s).width + 8;
+      const w = ctx.measureText(s).width + st.pad;
       if (ORDER[i] === cur) { blk(ctx); ctx.fillRect(x, y, w, 12); wht(ctx); } else blk(ctx);
-      ctx.fillText(s, x + 4, y + 7);
+      ctx.fillText(s, x + st.pad / 2, y + 7);
       LEG.push({ key: ORDER[i], x: x - 2, y: H - 17, w: w + 4, h: 17 });
-      x += w + gap;
+      x += w + st.gap;
     });
     blk(ctx);
-    if (o.ptt && mode < 3 && !o.dim) {
-      const xx = lim - spaceW - 4;
-      if (xx > x) { box(ctx, xx, y, spaceW, 12, 1); ctx.fillText('SPACE=TALK', xx + 4, y + 7); }
+    if (st.plate) {
+      const xx = lim - plateW - 4;
+      if (xx > x) { box(ctx, xx, y, plateW, 12, 1); ctx.fillText(st.plate, xx + 4, y + 7); }
     }
+    legendDbg = { step: STEPS.indexOf(st), plate: st.plate, px: st.px, items, right: Math.round(x - st.gap), lim };
   }
+  let legendDbg = null;
   const legendHit = (x, y) => { const r = LEG.find(r => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h); return r ? r.key : null; };
   const legendClear = () => { LEG = []; };
   const busy = (t) => !!Z.key && (t - Z.at < Math.max(OPEN_MS, CLOSE_MS) + 80);
   const touch = (t) => { Z.touched = t; };
   fetchHouse();
   fetchLog();
-  window.RetroWin = { open, close, reset, toggle, cycle, isOpen, key: () => (isOpen() ? Z.key : null), hit, draw, badges, legend, legendHit, legendClear, busy, touch,
+  window.RetroWin = { open, close, reset, toggle, cycle, isOpen, key: () => (isOpen() ? Z.key : null), hit, draw, badges, legend, legendHit, legendClear, legendDbg: () => legendDbg, busy, touch,
     menubar, menubarHit, menubarClear, MB_H, unread, log: () => jlog, markSeen,
     ORDER, WIN, house: () => house, debug: () => ({ ...debug, key: Z.key, closing: Z.closing, idleMs: performance.now() - Z.touched }) };
 })();

@@ -14,12 +14,26 @@ Point it at your whisper.cpp build with WHISPER_CLI (default: `whisper-cli` on P
 """
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import wave
 
 CLI = os.path.expanduser(os.environ.get("WHISPER_CLI") or shutil.which("whisper-cli") or "whisper-cli")
 args = sys.argv[1:]
 extra = []
+# Hermes may hand over non-WAV audio (e.g. a chat voice note in .ogg/opus) that whisper-cli can't decode:
+# convert it to 16 kHz mono WAV with ffmpeg first (skipped if ffmpeg is missing; whisper-cli then gets the original).
+try:
+    i = args.index("-f") + 1
+    ff = shutil.which("ffmpeg")
+    if ff and not args[i].lower().endswith(".wav"):
+        out = os.path.join(tempfile.mkdtemp(prefix="stt-"), "in.wav")
+        subprocess.run([ff, "-y", "-loglevel", "error", "-i", args[i], "-ar", "16000", "-ac", "1", out],
+                       check=True, timeout=60)
+        args[i] = out
+except Exception:
+    pass
 try:
     f = args[args.index("-f") + 1]
     w = wave.open(f)
