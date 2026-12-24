@@ -16,13 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def pick_port(wanted):
-    """A free port, or `wanted` if nothing holds it. Testing against somebody else's server gives nonsense."""
+    """`wanted` if nothing answers there, else any free port when none was asked for."""
+    if wanted:
+        # Connecting, not binding: macOS lets you bind 127.0.0.1 next to a server on 0.0.0.0.
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(("127.0.0.1", int(wanted))) == 0:
+                sys.exit(f"port {wanted} is already in use; pick another or omit it")
+        return str(wanted)
     with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", int(wanted or 0)))
-        except OSError:
-            sys.exit(f"port {wanted} is already in use; pick another or omit it")
+        s.bind(("127.0.0.1", 0))
         return str(s.getsockname()[1])
 
 
