@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Run every test, silently, on a spare port (default 8799). No speakers, no model calls, no real tmux.
+"""Run every test, silently, on a spare port (default: any free port). No speakers, no model calls, no real tmux.
 
   venv/bin/python tests/run_all.py [port]
 """
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -12,7 +13,20 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PORT = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RETRO_MAC_TEST_PORT", "8799")
+
+
+def pick_port(wanted):
+    """A free port, or `wanted` if nothing holds it. Testing against somebody else's server gives nonsense."""
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", int(wanted or 0)))
+        except OSError:
+            sys.exit(f"port {wanted} is already in use; pick another or omit it")
+        return str(s.getsockname()[1])
+
+
+PORT = pick_port(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RETRO_MAC_TEST_PORT"))
 PY = sys.executable
 OFFLINE = ["test_text.py", "test_feeds.py", "test_house.py", "test_limits.py", "test_logging.py", "test_dash.py",
            "test_plugin.py"]
